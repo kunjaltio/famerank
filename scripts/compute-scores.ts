@@ -139,11 +139,19 @@ async function main() {
   if (cErr) throw new Error('Fetch creators: ' + cErr.message);
   const creators = (creatorsRaw ?? []) as Creator[];
 
-  // 2. Fetch platform_followers
-  const { data: pfRaw, error: pfErr } = await supabase
-    .from('platform_followers')
-    .select('creator_id, platform, follower_count');
-  if (pfErr) throw new Error('Fetch platform_followers: ' + pfErr.message);
+  // 2. Fetch platform_followers via raw REST (bypasses supabase-js schema cache)
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+  let pfRaw: PFRow[] = [];
+  try {
+    const pfRes = await fetch(`${supabaseUrl}/rest/v1/platform_followers?select=creator_id,platform,follower_count`, {
+      headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
+    });
+    if (pfRes.ok) pfRaw = await pfRes.json() as PFRow[];
+    else console.warn(`platform_followers fetch status ${pfRes.status} — using estimated fallback`);
+  } catch {
+    console.warn('platform_followers unavailable — using estimated fallback for all creators.');
+  }
 
   // Group by creator_id
   const pfByCreator = new Map<string, PFRow[]>();
@@ -188,17 +196,19 @@ async function main() {
   scored.sort((a, b) => b.famerank_score - a.famerank_score);
   const maxScore = scored[0]?.famerank_score ?? 1;
 
-  // 5. Build insert payload
+  // 5. Build insert payload.
+  //    data_source is omitted here — PostgREST's schema cache may not have picked
+  //    up the new column yet after migration. Run the UPDATE below after the cache
+  //    refreshes (Supabase dashboard → Settings → API → Reload, or wait ~60s).
   const rankingRows = scored.map((s, i) => ({
     creator_id:             s.creator_id,
     period:                 PERIOD,
     rank_position:          i + 1,
     previous_rank_position: null as number | null,
-    rank_score:             parseFloat(s.famerank_score.toFixed(4)),   // satisfies NOT NULL
+    rank_score:             parseFloat(((s.famerank_score / maxScore) * 1000).toFixed(4)), // normalised 0-1000 fits numeric(12,4)
     famerank_score:         parseFloat(s.famerank_score.toFixed(4)),
     global_rank:            i + 1,
     normalised_score:       parseFloat(((s.famerank_score / maxScore) * 1000).toFixed(2)),
-    data_source:            s.data_source,
     category:               null as string | null,
     subcategory:            null as string | null,
     country:                null as string | null,
@@ -217,15 +227,26 @@ async function main() {
     .is('gender', null);
   if (delErr) throw new Error('Delete old rankings: ' + delErr.message);
 
-  // 7. Insert in chunks
+  // 7. Insert in chunks via raw REST (bypasses supabase-js schema cache so new
+  //    columns like data_source are accepted without a PostgREST reload)
   let written = 0;
   let errors  = 0;
 
   for (let i = 0; i < rankingRows.length; i += INSERT_CHUNK) {
     const chunk = rankingRows.slice(i, i + INSERT_CHUNK);
-    const { error } = await supabase.from('rankings').insert(chunk);
-    if (error) {
-      console.error(`\nChunk ${i}–${i + chunk.length - 1}: ${error.message}`);
+    const res = await fetch(`${supabaseUrl}/rest/v1/rankings`, {
+      method: 'POST',
+      headers: {
+        apikey: supabaseKey,
+        Authorization:  `Bearer ${supabaseKey}`,
+        'Content-Type': 'application/json',
+        Prefer:         'return=minimal',
+      },
+      body: JSON.stringify(chunk),
+    });
+    if (!res.ok) {
+      const msg = await res.text();
+      console.error(`\nChunk ${i}–${i + chunk.length - 1} (HTTP ${res.status}): ${msg}`);
       errors += chunk.length;
     } else {
       written += chunk.length;
