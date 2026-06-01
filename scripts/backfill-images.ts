@@ -16,6 +16,8 @@ dotenv.config({ path: '.env.local' });
 import { createClient } from '@supabase/supabase-js';
 
 const CONCURRENCY = 5;
+const BATCH_DELAY_MS = 250;  // pause between batches to stay within Wikipedia rate limits
+const RETRY_DELAY_MS = 1500; // wait before retrying a failed request
 const FORCE = process.argv.includes('--force');
 
 const supabase = createClient(
@@ -34,12 +36,24 @@ function slugFromUrl(url: string): string | null {
 }
 
 async function fetchWikipediaThumbnail(slug: string): Promise<string | null> {
-  const res = await fetch(
-    `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`,
-    { headers: { 'User-Agent': 'FameRank/1.0 (https://thefamerank.com)' } },
-  );
+  const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`;
+  const headers = { 'User-Agent': 'FameRank/1.0 (https://thefamerank.com)' };
+
+  let res = await fetch(url, { headers });
+
+  // Retry once on any non-200 — Wikipedia sometimes rate-limits with a 404
+  if (!res.ok) {
+    await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+    res = await fetch(url, { headers });
+  }
+
   if (!res.ok) return null;
-  const json = await res.json() as { thumbnail?: { source?: string } };
+
+  const json = await res.json() as { type?: string; thumbnail?: { source?: string } };
+
+  // Disambiguation pages have no usable photo
+  if (json.type === 'disambiguation') return null;
+
   return json.thumbnail?.source ?? null;
 }
 
@@ -96,6 +110,9 @@ async function main() {
     await processChunk(chunk, stats);
     const done = Math.min(i + CONCURRENCY, creators.length);
     process.stdout.write(`\r  ${done} / ${creators.length}  (✓ ${stats.ok}  no-thumb ${stats.noThumb}  err ${stats.err})`);
+    if (i + CONCURRENCY < creators.length) {
+      await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
+    }
   }
 
   console.log(`\n\nDone.`);
