@@ -97,7 +97,7 @@ export default async function RankingsPage({
               Creator Rankings
             </h1>
             <p className="mt-3 text-ink-500 font-light max-w-xl">
-              Ranked by estimated following across all platforms.{' '}
+              Ranked by FameRank Score — combining platform following, engagement, and global recognition.{' '}
               <span className="text-ink-400">{rows.length.toLocaleString()} creators</span>
             </p>
           </div>
