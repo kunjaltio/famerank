@@ -1,70 +1,85 @@
 import { createServiceClient } from '@/lib/supabase/service';
 import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
-import Image from 'next/image';
 import Link from 'next/link';
 import { formatCount } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 
-type Creator = {
-  id: string;
-  channel_name: string;
-  profile_image_url: string | null;
-  subscriber_count: number | null;
-  is_human: boolean;
-};
-
-type RankingRow = {
-  rank_position: number;
-  previous_rank_position: number | null;
-  rank_score: number;
-  creators: Creator | null;
-};
-
-function RankChange({ current, previous }: { current: number; previous: number | null }) {
-  if (previous === null) {
-    return (
-      <span className="text-[10px] font-bold text-gold-600 tracking-wider bg-gold-50 border border-gold-200 px-1.5 py-0.5 rounded-sm">
-        NEW
-      </span>
-    );
-  }
-  const diff = previous - current;
-  if (diff > 0) return <span className="text-[11px] font-semibold text-emerald-600">↑{diff}</span>;
-  if (diff < 0) return <span className="text-[11px] font-semibold text-red-500">↓{Math.abs(diff)}</span>;
-  return <span className="text-ink-300 text-sm">—</span>;
-}
-
 export const metadata = {
   title: 'Global Rankings — FameRank',
-  description: 'The definitive all-time creator rankings, scored by subscribers, views, and consistency.',
+  description: 'The definitive creator rankings across all platforms, ranked by reach and influence.',
 };
 
-export default async function RankingsPage() {
+type Creator = {
+  id: string;
+  stage_name: string;
+  real_name: string | null;
+  primary_platform: string | null;
+  country: string | null;
+  gender: string | null;
+  est_following: string | null;
+  est_following_int: number | null;
+  category: string | null;
+  wikipedia_confirmed: boolean;
+};
+
+const GENDER_OPTIONS = [
+  { value: '', label: 'All' },
+  { value: 'M', label: 'Male' },
+  { value: 'F', label: 'Female' },
+  { value: 'M+F', label: 'Co-ed' },
+];
+
+function chipClass(active: boolean) {
+  return active
+    ? 'px-3 py-1 rounded-sm text-[11px] font-semibold bg-ink-950 text-white tracking-wide'
+    : 'px-3 py-1 rounded-sm text-[11px] font-semibold text-ink-500 hover:text-ink-950 border border-ink-200 hover:border-ink-400 transition-colors tracking-wide';
+}
+
+function buildHref(category: string | null, gender: string | null) {
+  const params = new URLSearchParams();
+  if (category) params.set('category', category);
+  if (gender) params.set('gender', gender);
+  const qs = params.toString();
+  return `/rankings${qs ? `?${qs}` : ''}`;
+}
+
+export default async function RankingsPage({
+  searchParams,
+}: {
+  searchParams: { category?: string; gender?: string };
+}) {
   const supabase = createServiceClient();
 
-  const { data: rankings } = await supabase
-    .from('rankings')
-    .select(`
-      rank_position,
-      previous_rank_position,
-      rank_score,
-      creators!inner (
-        id,
-        channel_name,
-        profile_image_url,
-        subscriber_count,
-        is_human
-      )
-    `)
-    .eq('period', 'alltime')
-    .order('rank_position');
+  const activeCategory = searchParams.category ?? null;
+  const activeGender = searchParams.gender ?? null;
 
-  // PostgREST embedded-resource filters (.eq on a joined table) don't reliably
-  // exclude parent rows. Filter in application code instead.
-  const rows = ((rankings ?? []) as unknown as RankingRow[])
-    .filter((r) => r.creators?.is_human === true);
+  // Distinct categories for filter tabs
+  const { data: catRows } = await supabase
+    .from('creators')
+    .select('category')
+    .not('category', 'is', null)
+    .order('category');
+
+  const seen = new Set<string>();
+  const categories = (catRows ?? [])
+    .map((r) => r.category as string)
+    .filter((c): c is string => Boolean(c) && !seen.has(c) && seen.add(c) !== undefined);
+
+  // Main query
+  let query = supabase
+    .from('creators')
+    .select(
+      'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, wikipedia_confirmed'
+    )
+    .order('est_following_int', { ascending: false, nullsFirst: false });
+
+  if (activeCategory) query = query.eq('category', activeCategory);
+  if (activeGender)   query = query.eq('gender', activeGender);
+
+  const { data } = await query;
+  const rows = (data ?? []) as Creator[];
 
   return (
     <div className="min-h-screen bg-white flex flex-col">
@@ -74,103 +89,139 @@ export default async function RankingsPage() {
         <div className="mx-auto max-w-5xl">
 
           {/* Page header */}
-          <div className="mb-12 pb-8 border-b border-ink-200">
+          <div className="mb-10 pb-8 border-b border-ink-200">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-600 mb-3">
-              All-Time Global
+              All Platforms · All-Time
             </p>
             <h1 className="text-4xl sm:text-5xl font-black text-ink-950 tracking-tight">
               Creator Rankings
             </h1>
             <p className="mt-3 text-ink-500 font-light max-w-xl">
-              Ranked by FameRank score — weighted across subscribers, average views per video, and publishing consistency.
+              Ranked by estimated following across all platforms.{' '}
+              <span className="text-ink-400">{rows.length.toLocaleString()} creators</span>
             </p>
           </div>
 
+          {/* Filters */}
+          <div className="mb-8 space-y-3">
+            <div className="flex flex-wrap gap-2 items-center">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-400 w-16 flex-shrink-0">
+                Category
+              </span>
+              <Link href={buildHref(null, activeGender)} className={chipClass(!activeCategory)}>
+                All
+              </Link>
+              {categories.map((cat) => (
+                <Link
+                  key={cat}
+                  href={buildHref(cat, activeGender)}
+                  className={chipClass(activeCategory === cat)}
+                >
+                  {cat}
+                </Link>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-2 items-center">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-400 w-16 flex-shrink-0">
+                Gender
+              </span>
+              {GENDER_OPTIONS.map(({ value, label }) => (
+                <Link
+                  key={value || 'all'}
+                  href={buildHref(activeCategory, value || null)}
+                  className={chipClass(value ? activeGender === value : !activeGender)}
+                >
+                  {label}
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          {/* Table */}
           {rows.length === 0 ? (
             <div className="border border-ink-200 rounded p-12 text-center text-ink-400">
-              No rankings data yet. Run{' '}
-              <code className="text-gold-600 text-sm bg-ink-100 px-1.5 py-0.5 rounded">npm run fetch:creators</code> to populate.
+              No creators match these filters.
             </div>
           ) : (
             <div className="border border-ink-200 rounded overflow-hidden">
               <table className="w-full">
                 <thead>
                   <tr className="bg-ink-100 border-b border-ink-200">
-                    <th className="px-5 py-3.5 text-left text-[10px] font-semibold uppercase tracking-widest text-ink-400 w-28">
-                      Rank
+                    <th className="px-5 py-3.5 text-left text-[10px] font-semibold uppercase tracking-widest text-ink-400 w-14">
+                      #
                     </th>
                     <th className="px-5 py-3.5 text-left text-[10px] font-semibold uppercase tracking-widest text-ink-400">
                       Creator
                     </th>
-                    <th className="px-5 py-3.5 text-right text-[10px] font-semibold uppercase tracking-widest text-ink-400 hidden sm:table-cell">
-                      Subscribers
+                    <th className="px-5 py-3.5 text-left text-[10px] font-semibold uppercase tracking-widest text-ink-400 hidden md:table-cell">
+                      Platform
+                    </th>
+                    <th className="px-5 py-3.5 text-left text-[10px] font-semibold uppercase tracking-widest text-ink-400 hidden lg:table-cell">
+                      Country
                     </th>
                     <th className="px-5 py-3.5 text-right text-[10px] font-semibold uppercase tracking-widest text-ink-400">
-                      Score
+                      Following
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ink-100">
-                  {rows.map((row) => {
-                    const creator = row.creators;
-                    if (!creator) return null;
-                    return (
-                      <tr
-                        key={creator.id}
-                        className="hover:bg-ink-100 transition-colors group"
-                      >
-                        {/* Rank */}
-                        <td className="px-5 py-4">
-                          <div className="flex items-center gap-2.5">
-                            <span className="text-sm font-bold text-ink-700 w-6 text-right tabular-nums">
-                              {row.rank_position}
-                            </span>
-                            <RankChange
-                              current={row.rank_position}
-                              previous={row.previous_rank_position}
-                            />
-                          </div>
-                        </td>
+                  {rows.map((creator, i) => (
+                    <tr
+                      key={creator.id}
+                      className="hover:bg-ink-50 transition-colors group"
+                    >
+                      {/* Rank */}
+                      <td className="px-5 py-4">
+                        <span className="text-sm font-bold text-ink-300 tabular-nums">
+                          {i + 1}
+                        </span>
+                      </td>
 
-                        {/* Creator */}
-                        <td className="px-5 py-4">
-                          <Link
-                            href={`/creator/${creator.id}`}
-                            className="flex items-center gap-3"
-                          >
-                            {creator.profile_image_url ? (
-                              <Image
-                                src={creator.profile_image_url}
-                                alt={creator.channel_name}
-                                width={36}
-                                height={36}
-                                className="rounded-full w-9 h-9 object-cover flex-shrink-0 border border-ink-200"
-                              />
-                            ) : (
-                              <div className="w-9 h-9 rounded-full bg-ink-100 border border-ink-200 flex items-center justify-center text-ink-500 font-bold text-sm flex-shrink-0">
-                                {creator.channel_name.charAt(0)}
+                      {/* Creator */}
+                      <td className="px-5 py-4">
+                        <Link href={`/creator/${creator.id}`} className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-full bg-ink-100 border border-ink-200 flex items-center justify-center text-ink-600 font-bold text-sm flex-shrink-0">
+                            {creator.stage_name?.charAt(0) ?? '?'}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-ink-900 group-hover:text-gold-600 transition-colors text-sm leading-snug">
+                                {creator.stage_name}
+                              </span>
+                              {creator.wikipedia_confirmed && (
+                                <span className="text-[9px] font-bold text-gold-600 bg-gold-50 border border-gold-200 px-1.5 py-0.5 rounded-sm tracking-wider flex-shrink-0">
+                                  WIKI
+                                </span>
+                              )}
+                            </div>
+                            {creator.real_name && creator.real_name !== creator.stage_name && (
+                              <div className="text-[11px] text-ink-400 leading-snug truncate">
+                                {creator.real_name}
                               </div>
                             )}
-                            <span className="font-semibold text-ink-900 group-hover:text-gold-600 transition-colors text-sm">
-                              {creator.channel_name}
-                            </span>
-                          </Link>
-                        </td>
+                          </div>
+                        </Link>
+                      </td>
 
-                        {/* Subscribers */}
-                        <td className="px-5 py-4 text-right text-ink-400 tabular-nums text-sm hidden sm:table-cell">
-                          {formatCount(creator.subscriber_count)}
-                        </td>
+                      {/* Platform */}
+                      <td className="px-5 py-4 text-sm text-ink-500 hidden md:table-cell">
+                        {creator.primary_platform ?? '—'}
+                      </td>
 
-                        {/* Score */}
-                        <td className="px-5 py-4 text-right">
-                          <span className="font-mono text-gold-600 font-bold tabular-nums text-sm">
-                            {Number(row.rank_score).toFixed(1)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                      {/* Country */}
+                      <td className="px-5 py-4 text-sm text-ink-400 hidden lg:table-cell">
+                        {creator.country ?? '—'}
+                      </td>
+
+                      {/* Following */}
+                      <td className="px-5 py-4 text-right">
+                        <span className="font-mono font-bold text-ink-800 tabular-nums text-sm">
+                          {creator.est_following ?? formatCount(creator.est_following_int)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
