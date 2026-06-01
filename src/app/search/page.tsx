@@ -31,10 +31,18 @@ export default async function SearchPage({
   if (query.length >= 1) {
     const supabase = createServiceClient();
 
-    const { data } = await supabase
+    // Split into words so "mr b" matches "MrBeast"
+    const words = query.split(/\s+/).filter(Boolean);
+
+    let q = supabase
       .from('creators')
-      .select('id, stage_name, real_name, primary_platform, est_following, est_following_int, profile_image_url')
-      .or(`stage_name.ilike.%${query}%,real_name.ilike.%${query}%`)
+      .select('id, stage_name, real_name, primary_platform, est_following, est_following_int, profile_image_url');
+
+    for (const word of words) {
+      q = q.or(`stage_name.ilike.%${word}%,real_name.ilike.%${word}%`);
+    }
+
+    const { data } = await q
       .order('est_following_int', { ascending: false, nullsFirst: false })
       .limit(50);
 

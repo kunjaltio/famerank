@@ -9,10 +9,19 @@ export async function GET(req: NextRequest) {
 
   const supabase = createServiceClient();
 
-  const { data: creators, error } = await supabase
+  // Split query into words so "mr b" matches "MrBeast":
+  // each word must appear (case-insensitively) in stage_name OR real_name.
+  const words = q.split(/\s+/).filter(Boolean);
+
+  let query = supabase
     .from('creators')
-    .select('id, stage_name, real_name, primary_platform, est_following, est_following_int, profile_image_url')
-    .or(`stage_name.ilike.%${q}%,real_name.ilike.%${q}%`)
+    .select('id, stage_name, real_name, primary_platform, est_following, est_following_int, profile_image_url');
+
+  for (const word of words) {
+    query = query.or(`stage_name.ilike.%${word}%,real_name.ilike.%${word}%`);
+  }
+
+  const { data: creators, error } = await query
     .order('est_following_int', { ascending: false, nullsFirst: false })
     .limit(limit);
 

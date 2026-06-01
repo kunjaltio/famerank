@@ -19,9 +19,9 @@ interface Props {
 
 function buildHref(category: string | null, country: string | null, gender: string | null) {
   const p = new URLSearchParams();
-  if (category) p.set('category', category);
-  if (country)  p.set('country',  country);
-  if (gender)   p.set('gender',   gender);
+  if (category) p.set('category',     category);
+  if (country)  p.set('home_country', country);
+  if (gender)   p.set('gender',       gender);
   const qs = p.toString();
   return `/rankings${qs ? `?${qs}` : ''}`;
 }

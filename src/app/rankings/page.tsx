@@ -29,13 +29,13 @@ type Creator = {
 export default async function RankingsPage({
   searchParams,
 }: {
-  searchParams: { category?: string; country?: string; gender?: string };
+  searchParams: { category?: string; home_country?: string; gender?: string };
 }) {
   const supabase = createServiceClient();
 
-  const activeCategory = searchParams.category ?? null;
-  const activeCountry  = searchParams.country  ?? null;
-  const activeGender   = searchParams.gender   ?? null;
+  const activeCategory   = searchParams.category     ?? null;
+  const activeHomeCountry = searchParams.home_country ?? null;
+  const activeGender     = searchParams.gender       ?? null;
 
   // Fetch distinct filter options in parallel with the main query
   const [catResult, countryResult, creatorsResult] = await Promise.all([
@@ -47,9 +47,9 @@ export default async function RankingsPage({
 
     supabase
       .from('creators')
-      .select('country')
-      .not('country', 'is', null)
-      .order('country'),
+      .select('home_country')
+      .not('home_country', 'is', null)
+      .order('home_country'),
 
     (() => {
       let q = supabase
@@ -58,9 +58,9 @@ export default async function RankingsPage({
           'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, profile_image_url'
         )
         .order('est_following_int', { ascending: false, nullsFirst: false });
-      if (activeCategory) q = q.eq('category', activeCategory);
-      if (activeCountry)  q = q.eq('country',  activeCountry);
-      if (activeGender)   q = q.eq('gender',   activeGender);
+      if (activeCategory)    q = q.eq('category',     activeCategory);
+      if (activeHomeCountry) q = q.eq('home_country', activeHomeCountry);
+      if (activeGender)      q = q.eq('gender',       activeGender);
       return q;
     })(),
   ]);
@@ -72,7 +72,7 @@ export default async function RankingsPage({
 
   const seenCountry = new Set<string>();
   const countries = (countryResult.data ?? [])
-    .map((r) => r.country as string)
+    .map((r) => r.home_country as string)
     .filter((c): c is string => Boolean(c) && !seenCountry.has(c) && seenCountry.add(c) !== undefined);
 
   const rows = (creatorsResult.data ?? []) as Creator[];
@@ -103,7 +103,7 @@ export default async function RankingsPage({
             categories={categories}
             countries={countries}
             activeCategory={activeCategory}
-            activeCountry={activeCountry}
+            activeCountry={activeHomeCountry}
             activeGender={activeGender}
           />
 
