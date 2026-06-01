@@ -58,7 +58,12 @@ export default async function RankingsPage({
 
   const activeCategory    = searchParams.category     ?? null;
   const activeHomeCountry = searchParams.home_country ?? null;
-  const activeGender      = searchParams.gender       ?? null;
+
+  // Whitelist-validate gender — reject 'All', empty string, or any unknown value
+  const VALID_GENDERS = new Set(['M', 'F', 'M+F']);
+  const activeGender = VALID_GENDERS.has(searchParams.gender ?? '')
+    ? (searchParams.gender as string)
+    : null;
 
   const perPage: number = VALID_PER_PAGE.includes(
     parseInt(searchParams.per_page ?? '25', 10) as typeof VALID_PER_PAGE[number]
@@ -69,8 +74,25 @@ export default async function RankingsPage({
   const page   = Math.max(1, parseInt(searchParams.page ?? '1', 10));
   const offset = (page - 1) * perPage;
 
-  // All three queries run in parallel
-  const [catResult, countryResult, creatorsResult] = await Promise.all([
+  // Count via HEAD (avoids HTTP 206 / Content-Range parsing issues in Next.js fetch).
+  // Data via plain GET with Range — separate queries so count never blocks data.
+  let countQ = supabase.from('creators').select('*', { count: 'exact', head: true });
+  if (activeCategory)    countQ = countQ.eq('category',     activeCategory);
+  if (activeHomeCountry) countQ = countQ.eq('home_country', activeHomeCountry);
+  if (activeGender)      countQ = countQ.eq('gender',       activeGender);
+
+  let dataQ = supabase
+    .from('creators')
+    .select(
+      'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, profile_image_url',
+    )
+    .order('est_following_int', { ascending: false, nullsFirst: false })
+    .range(offset, offset + perPage - 1);
+  if (activeCategory)    dataQ = dataQ.eq('category',     activeCategory);
+  if (activeHomeCountry) dataQ = dataQ.eq('home_country', activeHomeCountry);
+  if (activeGender)      dataQ = dataQ.eq('gender',       activeGender);
+
+  const [catResult, countryResult, countResult, dataResult] = await Promise.all([
     supabase
       .from('creators')
       .select('category')
@@ -83,20 +105,8 @@ export default async function RankingsPage({
       .not('home_country', 'is', null)
       .order('home_country'),
 
-    (() => {
-      let q = supabase
-        .from('creators')
-        .select(
-          'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, profile_image_url',
-          { count: 'exact' },
-        )
-        .order('est_following_int', { ascending: false, nullsFirst: false })
-        .range(offset, offset + perPage - 1);
-      if (activeCategory)    q = q.eq('category',     activeCategory);
-      if (activeHomeCountry) q = q.eq('home_country', activeHomeCountry);
-      if (activeGender)      q = q.eq('gender',       activeGender);
-      return q;
-    })(),
+    countQ,
+    dataQ,
   ]);
 
   const seenCat = new Set<string>();
@@ -109,8 +119,8 @@ export default async function RankingsPage({
     .map((r) => r.home_country as string)
     .filter((c): c is string => Boolean(c) && !seenCountry.has(c) && seenCountry.add(c) !== undefined);
 
-  const rows       = (creatorsResult.data ?? []) as Creator[];
-  const totalCount = creatorsResult.count ?? 0;
+  const rows       = (dataResult.data   ?? []) as Creator[];
+  const totalCount = countResult.count  ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalCount / perPage));
 
   const pageHrefParams = { category: activeCategory, home_country: activeHomeCountry, gender: activeGender, per_page: perPage };

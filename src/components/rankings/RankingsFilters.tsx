@@ -114,15 +114,19 @@ export default function RankingsFilters({
         <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-400 w-16 flex-shrink-0">
           Gender
         </span>
-        {GENDER_OPTIONS.map(({ value, label }) => (
-          <button
-            key={value || 'all'}
-            onClick={() => router.push(buildHref(activeCategory, activeCountry, value || null, perPage))}
-            className={chipClass(value ? activeGender === value : !activeGender)}
-          >
-            {label}
-          </button>
-        ))}
+        {GENDER_OPTIONS.map(({ value, label }) => {
+          const genderParam = value === '' ? null : value;   // 'All' → null, never the string 'All'
+          const isActive    = value === '' ? !activeGender : activeGender === value;
+          return (
+            <button
+              key={value || 'all'}
+              onClick={() => router.push(buildHref(activeCategory, activeCountry, genderParam, perPage))}
+              className={chipClass(isActive)}
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
