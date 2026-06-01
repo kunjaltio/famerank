@@ -1,6 +1,7 @@
 import { createServiceClient } from '@/lib/supabase/service';
 import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
+import RankingsFilters from '@/components/rankings/RankingsFilters';
 import Image from 'next/image';
 import Link from 'next/link';
 import { formatCount } from '@/lib/format';
@@ -25,62 +26,56 @@ type Creator = {
   profile_image_url: string | null;
 };
 
-const GENDER_OPTIONS = [
-  { value: '', label: 'All' },
-  { value: 'M', label: 'Male' },
-  { value: 'F', label: 'Female' },
-  { value: 'M+F', label: 'Co-ed' },
-];
-
-function chipClass(active: boolean) {
-  return active
-    ? 'px-3 py-1 rounded-sm text-[11px] font-semibold bg-ink-950 text-white tracking-wide'
-    : 'px-3 py-1 rounded-sm text-[11px] font-semibold text-ink-500 hover:text-ink-950 border border-ink-200 hover:border-ink-400 transition-colors tracking-wide';
-}
-
-function buildHref(category: string | null, gender: string | null) {
-  const params = new URLSearchParams();
-  if (category) params.set('category', category);
-  if (gender) params.set('gender', gender);
-  const qs = params.toString();
-  return `/rankings${qs ? `?${qs}` : ''}`;
-}
-
 export default async function RankingsPage({
   searchParams,
 }: {
-  searchParams: { category?: string; gender?: string };
+  searchParams: { category?: string; country?: string; gender?: string };
 }) {
   const supabase = createServiceClient();
 
   const activeCategory = searchParams.category ?? null;
-  const activeGender = searchParams.gender ?? null;
+  const activeCountry  = searchParams.country  ?? null;
+  const activeGender   = searchParams.gender   ?? null;
 
-  // Distinct categories for filter tabs
-  const { data: catRows } = await supabase
-    .from('creators')
-    .select('category')
-    .not('category', 'is', null)
-    .order('category');
+  // Fetch distinct filter options in parallel with the main query
+  const [catResult, countryResult, creatorsResult] = await Promise.all([
+    supabase
+      .from('creators')
+      .select('category')
+      .not('category', 'is', null)
+      .order('category'),
 
-  const seen = new Set<string>();
-  const categories = (catRows ?? [])
+    supabase
+      .from('creators')
+      .select('country')
+      .not('country', 'is', null)
+      .order('country'),
+
+    (() => {
+      let q = supabase
+        .from('creators')
+        .select(
+          'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, profile_image_url'
+        )
+        .order('est_following_int', { ascending: false, nullsFirst: false });
+      if (activeCategory) q = q.eq('category', activeCategory);
+      if (activeCountry)  q = q.eq('country',  activeCountry);
+      if (activeGender)   q = q.eq('gender',   activeGender);
+      return q;
+    })(),
+  ]);
+
+  const seenCat = new Set<string>();
+  const categories = (catResult.data ?? [])
     .map((r) => r.category as string)
-    .filter((c): c is string => Boolean(c) && !seen.has(c) && seen.add(c) !== undefined);
+    .filter((c): c is string => Boolean(c) && !seenCat.has(c) && seenCat.add(c) !== undefined);
 
-  // Main query
-  let query = supabase
-    .from('creators')
-    .select(
-      'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, profile_image_url'
-    )
-    .order('est_following_int', { ascending: false, nullsFirst: false });
+  const seenCountry = new Set<string>();
+  const countries = (countryResult.data ?? [])
+    .map((r) => r.country as string)
+    .filter((c): c is string => Boolean(c) && !seenCountry.has(c) && seenCountry.add(c) !== undefined);
 
-  if (activeCategory) query = query.eq('category', activeCategory);
-  if (activeGender)   query = query.eq('gender', activeGender);
-
-  const { data } = await query;
-  const rows = (data ?? []) as Creator[];
+  const rows = (creatorsResult.data ?? []) as Creator[];
 
   return (
     <div className="min-h-screen bg-white flex flex-col">
@@ -103,41 +98,14 @@ export default async function RankingsPage({
             </p>
           </div>
 
-          {/* Filters */}
-          <div className="mb-8 space-y-3">
-            <div className="flex flex-wrap gap-2 items-center">
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-400 w-16 flex-shrink-0">
-                Category
-              </span>
-              <Link href={buildHref(null, activeGender)} className={chipClass(!activeCategory)}>
-                All
-              </Link>
-              {categories.map((cat) => (
-                <Link
-                  key={cat}
-                  href={buildHref(cat, activeGender)}
-                  className={chipClass(activeCategory === cat)}
-                >
-                  {cat}
-                </Link>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap gap-2 items-center">
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-400 w-16 flex-shrink-0">
-                Gender
-              </span>
-              {GENDER_OPTIONS.map(({ value, label }) => (
-                <Link
-                  key={value || 'all'}
-                  href={buildHref(activeCategory, value || null)}
-                  className={chipClass(value ? activeGender === value : !activeGender)}
-                >
-                  {label}
-                </Link>
-              ))}
-            </div>
-          </div>
+          {/* Filters (client component — dropdowns + chips) */}
+          <RankingsFilters
+            categories={categories}
+            countries={countries}
+            activeCategory={activeCategory}
+            activeCountry={activeCountry}
+            activeGender={activeGender}
+          />
 
           {/* Table */}
           {rows.length === 0 ? (
@@ -168,18 +136,11 @@ export default async function RankingsPage({
                 </thead>
                 <tbody className="divide-y divide-ink-100">
                   {rows.map((creator, i) => (
-                    <tr
-                      key={creator.id}
-                      className="hover:bg-ink-50 transition-colors group"
-                    >
-                      {/* Rank */}
+                    <tr key={creator.id} className="hover:bg-ink-50 transition-colors group">
                       <td className="px-5 py-4">
-                        <span className="text-sm font-bold text-ink-300 tabular-nums">
-                          {i + 1}
-                        </span>
+                        <span className="text-sm font-bold text-ink-300 tabular-nums">{i + 1}</span>
                       </td>
 
-                      {/* Creator */}
                       <td className="px-5 py-4">
                         <Link href={`/creator/${creator.id}`} className="flex items-center gap-3">
                           <div className="w-9 h-9 rounded-full bg-ink-100 border border-ink-200 flex-shrink-0 overflow-hidden flex items-center justify-center text-ink-600 font-bold text-sm">
@@ -208,17 +169,14 @@ export default async function RankingsPage({
                         </Link>
                       </td>
 
-                      {/* Platform */}
                       <td className="px-5 py-4 text-sm text-ink-500 hidden md:table-cell">
                         {creator.primary_platform ?? '—'}
                       </td>
 
-                      {/* Country */}
                       <td className="px-5 py-4 text-sm text-ink-400 hidden lg:table-cell">
                         {creator.country ?? '—'}
                       </td>
 
-                      {/* Following */}
                       <td className="px-5 py-4 text-right">
                         <span className="font-mono font-bold text-ink-800 tabular-nums text-sm">
                           {creator.est_following ?? formatCount(creator.est_following_int)}

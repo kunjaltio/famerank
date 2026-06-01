@@ -7,10 +7,11 @@ import Link from 'next/link';
 
 interface SearchResult {
   id:                string;
-  channel_name:      string;
+  stage_name:        string;
+  real_name:         string | null;
+  primary_platform:  string | null;
+  est_following:     string | null;
   profile_image_url: string | null;
-  rank_position:     number | null;
-  rank_score:        number | null;
 }
 
 export default function SearchBar() {
@@ -47,7 +48,6 @@ export default function SearchBar() {
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [query, doSearch]);
 
-  // Close on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (!containerRef.current?.contains(e.target as Node)) {
@@ -170,36 +170,34 @@ export default function SearchBar() {
                   }`}
                 >
                   {/* Avatar */}
-                  <div className="w-9 h-9 rounded-full overflow-hidden flex-shrink-0 border border-ink-200 bg-ink-100">
+                  <div className="w-9 h-9 rounded-full overflow-hidden flex-shrink-0 border border-ink-200 bg-ink-100 flex items-center justify-center text-sm font-bold text-ink-400">
                     {r.profile_image_url ? (
                       <Image
                         src={r.profile_image_url}
-                        alt={r.channel_name}
+                        alt={r.stage_name}
                         width={36}
                         height={36}
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center text-sm font-bold text-ink-400">
-                        {r.channel_name.charAt(0)}
-                      </div>
+                      r.stage_name.charAt(0)
                     )}
                   </div>
 
-                  {/* Name + rank */}
+                  {/* Name + subtitle */}
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-ink-950 truncate">{r.channel_name}</p>
-                    {r.rank_position != null && (
-                      <p className="text-[11px] text-ink-400 mt-0.5">
-                        Global Rank #{r.rank_position.toLocaleString()}
-                      </p>
-                    )}
+                    <p className="text-sm font-semibold text-ink-950 truncate">{r.stage_name}</p>
+                    <p className="text-[11px] text-ink-400 mt-0.5 truncate">
+                      {[r.real_name !== r.stage_name ? r.real_name : null, r.primary_platform]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
                   </div>
 
-                  {/* Score */}
-                  {r.rank_score != null && (
-                    <span className="flex-shrink-0 text-sm font-mono font-bold text-gold-600 tabular-nums">
-                      {Number(r.rank_score).toFixed(1)}
+                  {/* Following */}
+                  {r.est_following && (
+                    <span className="flex-shrink-0 text-sm font-mono font-bold text-ink-500 tabular-nums">
+                      {r.est_following}
                     </span>
                   )}
                 </Link>
