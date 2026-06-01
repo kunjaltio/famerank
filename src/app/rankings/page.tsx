@@ -1,6 +1,7 @@
 import { createServiceClient } from '@/lib/supabase/service';
 import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
+import Image from 'next/image';
 import Link from 'next/link';
 import { formatCount } from '@/lib/format';
 
@@ -21,7 +22,7 @@ type Creator = {
   est_following: string | null;
   est_following_int: number | null;
   category: string | null;
-  wikipedia_confirmed: boolean;
+  profile_image_url: string | null;
 };
 
 const GENDER_OPTIONS = [
@@ -71,7 +72,7 @@ export default async function RankingsPage({
   let query = supabase
     .from('creators')
     .select(
-      'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, wikipedia_confirmed'
+      'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, profile_image_url'
     )
     .order('est_following_int', { ascending: false, nullsFirst: false });
 
@@ -181,19 +182,22 @@ export default async function RankingsPage({
                       {/* Creator */}
                       <td className="px-5 py-4">
                         <Link href={`/creator/${creator.id}`} className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-ink-100 border border-ink-200 flex items-center justify-center text-ink-600 font-bold text-sm flex-shrink-0">
-                            {creator.stage_name?.charAt(0) ?? '?'}
+                          <div className="w-9 h-9 rounded-full bg-ink-100 border border-ink-200 flex-shrink-0 overflow-hidden flex items-center justify-center text-ink-600 font-bold text-sm">
+                            {creator.profile_image_url ? (
+                              <Image
+                                src={creator.profile_image_url}
+                                alt={creator.stage_name}
+                                width={36}
+                                height={36}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              creator.stage_name?.charAt(0) ?? '?'
+                            )}
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-semibold text-ink-900 group-hover:text-gold-600 transition-colors text-sm leading-snug">
-                                {creator.stage_name}
-                              </span>
-                              {creator.wikipedia_confirmed && (
-                                <span className="text-[9px] font-bold text-gold-600 bg-gold-50 border border-gold-200 px-1.5 py-0.5 rounded-sm tracking-wider flex-shrink-0">
-                                  WIKI
-                                </span>
-                              )}
+                            <div className="font-semibold text-ink-900 group-hover:text-gold-600 transition-colors text-sm leading-snug">
+                              {creator.stage_name}
                             </div>
                             {creator.real_name && creator.real_name !== creator.stage_name && (
                               <div className="text-[11px] text-ink-400 leading-snug truncate">
