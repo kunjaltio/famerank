@@ -54,26 +54,34 @@ export default async function RankingsPage({
   const page              = Math.max(1, parseInt(searchParams.page ?? '1', 10) || 1);
   const offset            = (page - 1) * PER_PAGE;
 
-  // Count via HEAD request (HTTP 200, no Content-Range) to avoid Next.js fetch
-  // mishandling the HTTP 206 response that comes with count:exact + .range().
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+
+  // Count: supabase-js HEAD request → HTTP 200 (no body, reads Content-Range).
   let countQ = supabase.from('creators').select('*', { count: 'exact', head: true });
   if (activeCategory)    countQ = countQ.eq('category',     activeCategory);
   if (activeHomeCountry) countQ = countQ.eq('home_country', activeHomeCountry);
   if (activeGender)      countQ = countQ.eq('gender',       activeGender);
 
-  // Data — plain .range() GET, no count option.
-  let dataQ = supabase
-    .from('creators')
-    .select(
-      'id, stage_name, real_name, primary_platform, country, gender, est_following, est_following_int, category, profile_image_url',
-    )
-    .order('est_following_int', { ascending: false, nullsFirst: false })
-    .range(offset, offset + PER_PAGE - 1);
-  if (activeCategory)    dataQ = dataQ.eq('category',     activeCategory);
-  if (activeHomeCountry) dataQ = dataQ.eq('home_country', activeHomeCountry);
-  if (activeGender)      dataQ = dataQ.eq('gender',       activeGender);
+  // Data: raw fetch with ?limit=N&offset=M query params → HTTP 200 (not 206).
+  // supabase-js's .range() sends a Range header which triggers HTTP 206; Next.js's
+  // patched fetch silently drops the response body on 206, returning empty data.
+  const dataParams = new URLSearchParams({
+    select: 'id,stage_name,real_name,primary_platform,country,gender,est_following,est_following_int,category,profile_image_url',
+    order:  'est_following_int.desc.nullslast',
+    limit:  String(PER_PAGE),
+    offset: String(offset),
+  });
+  if (activeCategory)    dataParams.set('category',     `eq.${activeCategory}`);
+  if (activeHomeCountry) dataParams.set('home_country', `eq.${activeHomeCountry}`);
+  if (activeGender)      dataParams.set('gender',       `eq.${activeGender}`);
 
-  const [catResult, countryResult, countResult, dataResult] = await Promise.all([
+  const dataFetch = fetch(`${supabaseUrl}/rest/v1/creators?${dataParams}`, {
+    headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
+    cache: 'no-store',
+  });
+
+  const [catResult, countryResult, countResult, dataRes] = await Promise.all([
     supabase
       .from('creators')
       .select('category')
@@ -87,7 +95,7 @@ export default async function RankingsPage({
       .order('home_country'),
 
     countQ,
-    dataQ,
+    dataFetch,
   ]);
 
   const seenCat = new Set<string>();
@@ -100,7 +108,7 @@ export default async function RankingsPage({
     .map((r) => r.home_country as string)
     .filter((c): c is string => Boolean(c) && !seenCountry.has(c) && seenCountry.add(c) !== undefined);
 
-  const rows       = (dataResult.data  ?? []) as Creator[];
+  const rows       = dataRes.ok ? (await dataRes.json()) as Creator[] : [] as Creator[];
   const totalCount = countResult.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalCount / PER_PAGE));
 
