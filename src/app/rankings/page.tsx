@@ -4,7 +4,6 @@ import Footer from '@/components/layout/Footer';
 import RankingsFilters from '@/components/rankings/RankingsFilters';
 import Image from 'next/image';
 import Link from 'next/link';
-import { formatCount } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,17 +12,22 @@ export const metadata = {
   description: 'The definitive creator rankings across all platforms, ranked by reach and influence.',
 };
 
-type Creator = {
-  id: string;
-  stage_name: string;
-  real_name: string | null;
-  primary_platform: string | null;
-  country: string | null;
-  gender: string | null;
-  est_following: string | null;
-  est_following_int: number | null;
-  category: string | null;
-  profile_image_url: string | null;
+type RankingRow = {
+  rank_position: number;
+  famerank_score: number | null;
+  global_rank: number | null;
+  normalised_score: number | null;
+  creators: {
+    id: string;
+    stage_name: string;
+    real_name: string | null;
+    primary_platform: string | null;
+    country: string | null;
+    home_country: string | null;
+    gender: string | null;
+    category: string | null;
+    profile_image_url: string | null;
+  };
 };
 
 const PER_PAGE = 10;
@@ -57,31 +61,35 @@ export default async function RankingsPage({
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-  // Count: supabase-js HEAD request → HTTP 200 (no body, reads Content-Range).
-  let countQ = supabase.from('creators').select('*', { count: 'exact', head: true });
-  if (activeCategory)    countQ = countQ.eq('category',     activeCategory);
-  if (activeHomeCountry) countQ = countQ.eq('home_country', activeHomeCountry);
-  if (activeGender)      countQ = countQ.eq('gender',       activeGender);
+  const embeddedSelect = [
+    'rank_position',
+    'famerank_score',
+    'global_rank',
+    'normalised_score',
+    'creators!creator_id!inner(id,stage_name,real_name,primary_platform,country,home_country,gender,category,profile_image_url)',
+  ].join(',');
 
-  // Data: raw fetch with ?limit=N&offset=M query params → HTTP 200 (not 206).
-  // supabase-js's .range() sends a Range header which triggers HTTP 206; Next.js's
-  // patched fetch silently drops the response body on 206, returning empty data.
-  const dataParams = new URLSearchParams({
-    select: 'id,stage_name,real_name,primary_platform,country,gender,est_following,est_following_int,category,profile_image_url',
-    order:  'est_following_int.desc.nullslast',
-    limit:  String(PER_PAGE),
-    offset: String(offset),
-  });
-  if (activeCategory)    dataParams.set('category',     `eq.${activeCategory}`);
-  if (activeHomeCountry) dataParams.set('home_country', `eq.${activeHomeCountry}`);
-  if (activeGender)      dataParams.set('gender',       `eq.${activeGender}`);
+  // Base params shared by both count and data fetches.
+  const baseParams = new URLSearchParams({ period: 'eq.alltime' });
+  if (activeCategory)    baseParams.set('creators.category',     `eq.${activeCategory}`);
+  if (activeHomeCountry) baseParams.set('creators.home_country', `eq.${activeHomeCountry}`);
+  if (activeGender)      baseParams.set('creators.gender',       `eq.${activeGender}`);
 
-  const dataFetch = fetch(`${supabaseUrl}/rest/v1/creators?${dataParams}`, {
-    headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
-    cache: 'no-store',
-  });
+  const rankingsBase = `${supabaseUrl}/rest/v1/rankings`;
+  const authHeaders  = { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` };
 
-  const [catResult, countryResult, countResult, dataRes] = await Promise.all([
+  // Count: HEAD request with Prefer: count=exact.
+  const countParams = new URLSearchParams(baseParams);
+  countParams.set('select', embeddedSelect);
+
+  // Data: same filters + pagination.
+  const dataParams = new URLSearchParams(baseParams);
+  dataParams.set('select', embeddedSelect);
+  dataParams.set('order',  'rank_position.asc');
+  dataParams.set('limit',  String(PER_PAGE));
+  dataParams.set('offset', String(offset));
+
+  const [catResult, countryResult, countRes, dataRes] = await Promise.all([
     supabase
       .from('creators')
       .select('category')
@@ -94,8 +102,16 @@ export default async function RankingsPage({
       .not('home_country', 'is', null)
       .order('home_country'),
 
-    countQ,
-    dataFetch,
+    fetch(`${rankingsBase}?${countParams}`, {
+      method:  'HEAD',
+      headers: { ...authHeaders, Prefer: 'count=exact' },
+      cache:   'no-store',
+    }),
+
+    fetch(`${rankingsBase}?${dataParams}`, {
+      headers: { ...authHeaders },
+      cache:   'no-store',
+    }),
   ]);
 
   const seenCat = new Set<string>();
@@ -108,9 +124,11 @@ export default async function RankingsPage({
     .map((r) => r.home_country as string)
     .filter((c): c is string => Boolean(c) && !seenCountry.has(c) && seenCountry.add(c) !== undefined);
 
-  const rows       = dataRes.ok ? (await dataRes.json()) as Creator[] : [] as Creator[];
-  const totalCount = countResult.count ?? 0;
-  const totalPages = Math.max(1, Math.ceil(totalCount / PER_PAGE));
+  const rows: RankingRow[] = dataRes.ok ? await dataRes.json() : [];
+
+  const contentRange = countRes.headers.get('content-range') ?? '';
+  const totalCount   = parseInt(contentRange.split('/')[1] ?? '0', 10) || 0;
+  const totalPages   = Math.max(1, Math.ceil(totalCount / PER_PAGE));
 
   const filterParams = { category: activeCategory, home_country: activeHomeCountry, gender: activeGender };
 
@@ -168,68 +186,73 @@ export default async function RankingsPage({
                         Country
                       </th>
                       <th className="px-5 py-3.5 text-right text-[10px] font-semibold uppercase tracking-widest text-ink-400">
-                        Following
+                        FameRank Score
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-ink-100">
-                    {rows.map((creator, i) => (
-                      <tr key={creator.id} className="hover:bg-ink-50 transition-colors group">
+                    {rows.map((row) => {
+                      const creator = row.creators;
+                      return (
+                        <tr key={creator.id} className="hover:bg-ink-50 transition-colors group">
 
-                        {/* Rank — gold */}
-                        <td className="px-5 py-4">
-                          <span className="text-sm font-bold text-gold-500 tabular-nums">
-                            {offset + i + 1}
-                          </span>
-                        </td>
+                          {/* Rank */}
+                          <td className="px-5 py-4">
+                            <span className="text-sm font-bold text-gold-500 tabular-nums">
+                              {row.rank_position}
+                            </span>
+                          </td>
 
-                        {/* Creator */}
-                        <td className="px-5 py-4">
-                          <Link href={`/creator/${creator.id}`} className="flex items-center gap-3">
-                            <div className="w-9 h-9 rounded-full bg-ink-100 border border-ink-200 flex-shrink-0 overflow-hidden flex items-center justify-center text-ink-600 font-bold text-sm">
-                              {creator.profile_image_url ? (
-                                <Image
-                                  src={creator.profile_image_url}
-                                  alt={creator.stage_name}
-                                  width={36}
-                                  height={36}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                creator.stage_name?.charAt(0) ?? '?'
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="font-semibold text-ink-900 group-hover:text-gold-600 transition-colors text-sm leading-snug">
-                                {creator.stage_name}
+                          {/* Creator */}
+                          <td className="px-5 py-4">
+                            <Link href={`/creator/${creator.id}`} className="flex items-center gap-3">
+                              <div className="w-9 h-9 rounded-full bg-ink-100 border border-ink-200 flex-shrink-0 overflow-hidden flex items-center justify-center text-ink-600 font-bold text-sm">
+                                {creator.profile_image_url ? (
+                                  <Image
+                                    src={creator.profile_image_url}
+                                    alt={creator.stage_name}
+                                    width={36}
+                                    height={36}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  creator.stage_name?.charAt(0) ?? '?'
+                                )}
                               </div>
-                              {creator.real_name && creator.real_name !== creator.stage_name && (
-                                <div className="text-[11px] text-ink-400 leading-snug truncate">
-                                  {creator.real_name}
+                              <div className="min-w-0">
+                                <div className="font-semibold text-ink-900 group-hover:text-gold-600 transition-colors text-sm leading-snug">
+                                  {creator.stage_name}
                                 </div>
-                              )}
-                            </div>
-                          </Link>
-                        </td>
+                                {creator.real_name && creator.real_name !== creator.stage_name && (
+                                  <div className="text-[11px] text-ink-400 leading-snug truncate">
+                                    {creator.real_name}
+                                  </div>
+                                )}
+                              </div>
+                            </Link>
+                          </td>
 
-                        {/* Platform */}
-                        <td className="px-5 py-4 text-sm text-ink-500 hidden md:table-cell">
-                          {creator.primary_platform ?? '—'}
-                        </td>
+                          {/* Platform */}
+                          <td className="px-5 py-4 text-sm text-ink-500 hidden md:table-cell">
+                            {creator.primary_platform ?? '—'}
+                          </td>
 
-                        {/* Country */}
-                        <td className="px-5 py-4 text-sm text-ink-400 hidden lg:table-cell">
-                          {creator.country ?? '—'}
-                        </td>
+                          {/* Country */}
+                          <td className="px-5 py-4 text-sm text-ink-400 hidden lg:table-cell">
+                            {creator.country ?? '—'}
+                          </td>
 
-                        {/* Following */}
-                        <td className="px-5 py-4 text-right">
-                          <span className="font-mono font-bold text-ink-800 tabular-nums text-sm">
-                            {creator.est_following ?? formatCount(creator.est_following_int)}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                          {/* FameRank Score */}
+                          <td className="px-5 py-4 text-right">
+                            <span className="font-mono font-bold text-ink-800 tabular-nums text-sm">
+                              {row.normalised_score != null
+                                ? row.normalised_score.toFixed(1)
+                                : '—'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
